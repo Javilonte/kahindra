@@ -1,0 +1,514 @@
+<!-- 
+    Kahoot-Lite Host Interface
+    Archivo: host.html
+    Arquitectura: Página estática + Supabase Realtime (BaaS)
+    Estilo: Tailwind CSS
+-->
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KaJut Manager</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Supabase CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        /* Configuración de fuente */
+        :root {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Estilos específicos para Leaderboard */
+        .leaderboard-item {
+            transition: all 0.3s ease-in-out;
+            position: relative;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center justify-center p-4">
+
+    <!-- Mensaje de estado/error -->
+    <div id="message-box" class="fixed top-0 left-0 right-0 p-3 bg-red-500 text-white text-center font-bold hidden z-50"></div>
+
+    <div class="bg-white shadow-2xl rounded-xl p-8 w-full max-w-lg text-center">
+        
+        <!-- 1. PANTALLA DE INICIO -->
+        <div id="start-screen">
+            <h1 class="text-4xl font-extrabold text-indigo-700 mb-6">KaJut Manager Mahindra</h1>
+            <p class="text-gray-600 mb-8">Crea una nueva sala y comparte el PIN con tus jugadores.</p>
+            <button onclick="createRoom()" class="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-4 rounded-xl transition duration-200 shadow-md">
+                Crear Sala
+            </button>
+        </div>
+
+        <!-- 2. PANTALLA DE LOBBY (Esperando Jugadores) -->
+        <div id="lobby-screen" class="hidden">
+            <p class="text-xl text-gray-700 mb-2">PIN de la Sala:</p>
+            <div class="text-6xl font-black text-indigo-800 mb-6 p-4 bg-indigo-100 rounded-lg shadow-inner select-all" id="room-pin-display"></div>
+            
+            <h2 class="text-2xl font-semibold mb-4 text-gray-800">Jugadores Conectados (<span id="player-count">0</span>)</h2>
+            <ul id="players-list" class="max-h-60 overflow-y-auto bg-gray-50 p-3 rounded-lg border">
+                <!-- Los jugadores se insertarán aquí por el listener de Supabase -->
+                <li class="text-gray-500 italic">Esperando jugadores...</li>
+            </ul>
+            
+            <button onclick="startGame()" id="start-game-button" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 mt-6 rounded-xl transition duration-200 shadow-lg disabled:opacity-50" disabled>
+                Iniciar Juego
+            </button>
+        </div>
+
+        <!-- 3. PANTALLA DE PREGUNTA ACTIVA -->
+        <div id="question-screen" class="hidden">
+            <p class="text-sm font-medium text-gray-500 mb-2">Pregunta <span id="current-q-number">1</span> de <span id="total-q-number"></span></p>
+            <div id="question-text" class="text-2xl font-bold text-gray-900 mb-6 p-4 bg-yellow-100 rounded-xl shadow-md">
+                <!-- Texto de la pregunta -->
+            </div>
+            
+            <div class="text-lg font-semibold text-gray-700 mb-4">
+                Respuestas recibidas: <span id="answers-count" class="text-indigo-600">0</span>
+            </div>
+
+            <button onclick="endQuestion()" id="end-q-button" class="w-full bg-red-500 hover:bg-red-600 text-white font-bold py-3 mt-4 rounded-xl transition duration-200 shadow-lg">
+                Terminar Pregunta y Calcular Puntos
+            </button>
+        </div>
+
+        <!-- 4. PANTALLA DE LEADERBOARD (Resultados intermedios) -->
+        <div id="leaderboard-screen" class="hidden">
+            <h2 class="text-3xl font-bold text-green-600 mb-4">Leaderboard</h2>
+            <p class="text-gray-600 mb-4">Resultados después de la pregunta <span id="last-q-answered"></span></p>
+            <ul id="leaderboard-list" class="space-y-2 mb-6 p-4 bg-gray-50 rounded-lg border">
+                <!-- Leaderboard se insertará aquí -->
+            </ul>
+
+            <button onclick="loadNextQuestion()" id="next-q-button" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 rounded-xl transition duration-200 shadow-lg">
+                Siguiente Pregunta
+            </button>
+        </div>
+        
+        <!-- 5. PANTALLA FINAL DEL JUEGO -->
+        <div id="finished-screen" class="hidden">
+            <h2 class="text-4xl font-extrabold text-purple-600 mb-6">¡Juego Terminado!</h2>
+            <p class="text-xl text-gray-700 mb-4">El gran ganador es:</p>
+            <div id="final-winner" class="text-5xl font-black text-yellow-500 p-4 rounded-xl bg-yellow-100 shadow-lg mb-6"></div>
+            
+            <h3 class="text-2xl font-semibold mb-4 text-gray-800">Clasificación Final</h3>
+            <ul id="final-leaderboard" class="space-y-2 mb-6 p-4 bg-gray-50 rounded-lg border">
+                <!-- Leaderboard final se insertará aquí -->
+            </ul>
+        </div>
+
+    </div>
+
+    <script>
+        // 1. CONFIGURACIÓN Y VARIABLES GLOBALES
+        // 
+        // 🚨🚨🚨 MODIFICA ESTOS VALORES CON LOS DE TU PROYECTO SUPABASE 🚨🚨🚨
+        const SUPABASE_URL = "https://x.supabase.co"; 
+        const SUPABASE_ANON_KEY = "x.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdtaGd0dHBvc2Z5dXNnZW5rem95Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA4MzIzODQsImV4cCI6MjA3NjQwODM4NH0.9_cuJv-UW1gDPAuyo9qTCNDZZEo5z_38HViBn5ll8g8"; 
+        // 🚨🚨🚨 MODIFICA ESTOS VALORES CON LOS DE TU PROYECTO SUPABASE 🚨🚨🚨
+        
+        let supabase = null;
+        let currentRoomId = null;
+        let currentQuestionIndex = 0;
+        let answersSubscription = null;
+        let playersSubscription = null;
+
+        // 2. DEFINICIÓN DEL JUEGO (CORREGIDO Y AMPLIADO)
+        const GAME_QUESTIONS = [
+            {
+                id: 1,
+                text: "¿Cuál es la capital de Francia?",
+                options: ["Berlín", "Madrid", "París", "Roma"],
+                correctAnswer: "París",
+                points: 1000 // Puntos base
+            },
+            {
+                id: 2,
+                text: "¿Qué planeta es conocido como el 'Planeta Rojo'?",
+                options: ["Júpiter", "Marte", "Venus", "Saturno"],
+                correctAnswer: "Marte",
+                points: 1500
+            },
+            {
+                id: 3,
+                text: "¿Cuál es el lenguaje de programación principal del frontend?",
+                options: ["Python", "Java", "JavaScript", "C++"],
+                correctAnswer: "JavaScript",
+                points: 1000
+            },
+            {
+                id: 4,
+                text: "¿En qué año se fundó Supabase?",
+                options: ["2018", "2020", "2021", "2019"],
+                correctAnswer: "2020",
+                points: 2000
+            },
+            {
+                id: 5,
+                text: "¿Cuántos lados tiene un dodecaedro?",
+                options: ["10", "12", "14", "20"],
+                correctAnswer: "12",
+                points: 1000
+            }
+        ];
+        
+        const TOTAL_QUESTIONS = GAME_QUESTIONS.length;
+
+        // 3. FUNCIONES DE UTILIDAD Y VISTA
+        
+        /** Muestra un mensaje de error o éxito temporal. */
+        function showMessage(message, isError = true) {
+            const box = document.getElementById('message-box');
+            box.textContent = message;
+            box.className = `fixed top-0 left-0 right-0 p-3 text-white text-center font-bold z-50 transition duration-300 ${isError ? 'bg-red-500' : 'bg-green-500'}`;
+            box.classList.remove('hidden');
+            setTimeout(() => {
+                box.classList.add('hidden');
+            }, 5000);
+        }
+
+        /** Alterna la visibilidad de las pantallas. */
+        function showScreen(screenId) {
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('lobby-screen').classList.add('hidden');
+            document.getElementById('question-screen').classList.add('hidden');
+            document.getElementById('leaderboard-screen').classList.add('hidden');
+            document.getElementById('finished-screen').classList.add('hidden');
+            
+            document.getElementById(screenId).classList.remove('hidden');
+        }
+
+        /** Inicializa el cliente de Supabase. */
+        function initSupabase() {
+            if (SUPABASE_URL === "TU_URL_DE_SUPABASE_AQUI" || SUPABASE_ANON_KEY === "TU_ANON_KEY_DE_SUPABASE_AQUI") {
+                showMessage("ERROR: Por favor, configura tu SUPABASE_URL y SUPABASE_ANON_KEY.", true);
+                return null;
+            }
+            try {
+                // CORRECCIÓN: Usar la referencia global 'window.supabase.createClient' expuesta por la CDN.
+                supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+                console.log("Supabase inicializado correctamente.");
+                return supabase;
+            } catch (error) {
+                showMessage("Error al inicializar Supabase. Revisa las claves y el nombre global de la librería.", true);
+                console.error("Supabase Init Error:", error);
+                return null;
+            }
+        }
+
+        /** Genera un PIN aleatorio de 6 dígitos. */
+        function generatePin() {
+            return Math.floor(100000 + Math.random() * 900000).toString();
+        }
+
+        // 4. LÓGICA DE SALA Y LOBBY (H5, H6)
+
+        /** Crea una nueva sala en la base de datos. */
+        // 4. LÓGICA DE SALA Y LOBBY (H5, H6)
+
+        /** Crea una nueva sala en la base de datos. */
+        async function createRoom() {
+            if (!supabase) return showMessage("Supabase no inicializado.");
+
+            const pin = generatePin();
+            // CORRECCIÓN CLAVE: Debemos incluir questions_data (serializada)
+            const { error } = await supabase
+                .from('rooms')
+                .insert({ 
+                    id: pin, 
+                    status: 'lobby', 
+                    current_question_index: 0,
+                    questions_data: JSON.stringify(GAME_QUESTIONS) // <--- CORRECCIÓN AQUÍ
+                });
+
+            if (error) {
+                console.error("Error creating room:", error);
+                return showMessage(`Error al crear la sala: ${error.message}`);
+            }
+
+            currentRoomId = pin;
+            document.getElementById('room-pin-display').textContent = pin;
+            subscribeToPlayers();
+            showScreen('lobby-screen');
+        }
+
+        /** Escucha en tiempo real a los jugadores que se unen al lobby. */
+        function subscribeToPlayers() {
+            if (!supabase) return;
+            
+            // Si ya hay una suscripción de leaderboard activa, la cerramos
+            if (playersSubscription) {
+                supabase.removeChannel(playersSubscription);
+            }
+
+            // Usamos un listener para la tabla 'players' que también usaremos para el leaderboard
+            playersSubscription = supabase
+                .channel(`players_room_${currentRoomId}`)
+                .on(
+                    'postgres_changes',
+                    { 
+                        event: '*', 
+                        schema: 'public', 
+                        table: 'players',
+                        filter: `room_id=eq.${currentRoomId}` 
+                    },
+                    (payload) => {
+                        console.log('Player change received:', payload);
+                        // Cuando hay un cambio (un nuevo jugador se une o el puntaje cambia)
+                        renderLeaderboard();
+                    }
+                )
+                .subscribe();
+
+            // Llamamos a renderLeaderboard() inmediatamente para cargar los jugadores existentes
+            renderLeaderboard();
+        }
+
+        // 5. LÓGICA DE JUEGO (H7)
+
+        /** Inicia la partida cargando la primera pregunta. */
+        function startGame() {
+            document.getElementById('total-q-number').textContent = TOTAL_QUESTIONS;
+            loadNextQuestion();
+        }
+
+        /** Carga y muestra la siguiente pregunta, y actualiza la sala en la DB. */
+        async function loadNextQuestion() {
+            if (!supabase) return;
+
+            // 1. Comprobamos si el juego ha terminado
+            if (currentQuestionIndex >= TOTAL_QUESTIONS) {
+                return endGame();
+            }
+
+            currentQuestionIndex++;
+            const question = GAME_QUESTIONS[currentQuestionIndex - 1];
+            
+            // 2. Actualizamos la vista del Host
+            document.getElementById('current-q-number').textContent = currentQuestionIndex;
+            document.getElementById('question-text').textContent = question.text;
+            document.getElementById('answers-count').textContent = '0';
+            
+            // 3. Suscribimos al Host para recibir las respuestas de la pregunta actual
+            subscribeToAnswers(question.id);
+            
+            // 4. Actualizamos el estado de la sala en Supabase (Esto notifica a los jugadores)
+            const { error } = await supabase
+                .from('rooms')
+                .update({ 
+                    status: 'question', 
+                    current_question_index: currentQuestionIndex 
+                })
+                .eq('id', currentRoomId);
+
+            if (error) {
+                console.error("Error updating room status:", error);
+                return showMessage("Error al cargar la siguiente pregunta.", true);
+            }
+            
+            showScreen('question-screen');
+        }
+
+
+        /** Escucha en tiempo real cuando los jugadores envían respuestas. */
+        function subscribeToAnswers(questionId) {
+            if (!supabase) return;
+
+            // Limpia suscripción anterior para evitar fugas y conteo incorrecto
+            if (answersSubscription) {
+                supabase.removeChannel(answersSubscription);
+            }
+            
+            let answersCount = 0;
+            const answersCountDisplay = document.getElementById('answers-count');
+
+            answersSubscription = supabase
+                .channel(`answers_q${questionId}`)
+                .on(
+                    'postgres_changes',
+                    { 
+                        event: 'INSERT', 
+                        schema: 'public', 
+                        table: 'answers',
+                        filter: `room_id=eq.${currentRoomId}` 
+                    },
+                    (payload) => {
+                        // Solo contamos si la respuesta es para la pregunta actual
+                        if (payload.new.question_id === questionId) {
+                            answersCount++;
+                            answersCountDisplay.textContent = answersCount;
+                            console.log(`Answer received. Total: ${answersCount}`);
+                        }
+                    }
+                )
+                .subscribe();
+        }
+
+        // 6. LÓGICA DE PUNTUACIÓN (H8)
+
+        /** Finaliza la pregunta, calcula puntajes y los aplica a los jugadores. */
+        async function endQuestion() {
+            if (!supabase) return;
+
+            // Desactivamos la escucha de respuestas
+            if (answersSubscription) {
+                supabase.removeChannel(answersSubscription);
+                answersSubscription = null;
+            }
+            
+            document.getElementById('end-q-button').disabled = true;
+
+            const question = GAME_QUESTIONS[currentQuestionIndex - 1];
+            
+            // 1. Obtener todas las respuestas
+            const { data: answers, error: answersError } = await supabase
+                .from('answers')
+                .select('player_id, selected_option, created_at')
+                .eq('room_id', currentRoomId)
+                .eq('question_id', question.id)
+                .order('created_at', { ascending: true }); // Para dar puntos extra al más rápido
+
+            if (answersError) {
+                console.error("Error fetching answers:", answersError);
+                return showMessage("Error al obtener respuestas para la puntuación.", true);
+            }
+
+            // 2. Obtener todos los jugadores actuales
+            const { data: players, error: playersError } = await supabase
+                .from('players')
+                .select('id, score')
+                .eq('room_id', currentRoomId);
+            
+            if (playersError) {
+                console.error("Error fetching players:", playersError);
+                return showMessage("Error al obtener jugadores para la puntuación.", true);
+            }
+
+            const playerScores = players.reduce((acc, p) => { acc[p.id] = p.score || 0; return acc; }, {});
+
+            // 3. Calcular nuevos puntajes
+            answers.forEach((answer, index) => {
+                const isCorrect = answer.selected_option === question.correctAnswer;
+                if (isCorrect) {
+                    // Puntuación base + bonus por velocidad (simplificado: el primero recibe 100 puntos extra)
+                    let pointsEarned = question.points;
+                    if (index === 0) {
+                        pointsEarned += 100; // Bonus al primero en responder correctamente
+                    }
+                    playerScores[answer.player_id] += pointsEarned;
+                }
+            });
+
+            // 4. Aplicar los nuevos puntajes a la DB (actualización masiva)
+            const updates = Object.keys(playerScores).map(playerId => ({
+                id: playerId,
+                score: playerScores[playerId]
+            }));
+
+            // Usamos un 'upsert' simplificado, aunque estrictamente un UPDATE sería más correcto aquí
+            const { error: updateError } = await supabase
+                .from('players')
+                .upsert(updates, { onConflict: 'id' }); 
+            
+            if (updateError) {
+                console.error("Error updating scores:", updateError);
+                return showMessage("Error al actualizar los puntajes.", true);
+            }
+            
+            document.getElementById('last-q-answered').textContent = currentQuestionIndex;
+
+            // 5. Notificar a los jugadores que muestren el Leaderboard
+            await supabase
+                .from('rooms')
+                .update({ status: 'leaderboard' })
+                .eq('id', currentRoomId);
+            
+            document.getElementById('end-q-button').disabled = false;
+            showScreen('leaderboard-screen');
+        }
+
+        // 7. LÓGICA DE LEADERBOARD Y FIN DEL JUEGO (H9)
+
+        /** Renderiza la lista de jugadores en tiempo real (Leaderboard). */
+        async function renderLeaderboard() {
+            if (!currentRoomId || !supabase) return;
+
+            const { data, error } = await supabase
+                .from('players')
+                .select('name, score')
+                .eq('room_id', currentRoomId)
+                .order('score', { ascending: false, nullsFirst: false });
+
+            if (error) {
+                console.error("Error fetching players for leaderboard:", error);
+                return;
+            }
+
+            const listContainer = document.getElementById('players-list');
+            const leaderboardContainer = document.getElementById('leaderboard-list');
+            const finalLeaderboardContainer = document.getElementById('final-leaderboard');
+            
+            // Limpiar listas y actualizar contador
+            listContainer.innerHTML = '';
+            leaderboardContainer.innerHTML = '';
+            finalLeaderboardContainer.innerHTML = '';
+            document.getElementById('player-count').textContent = data.length;
+            
+            // Habilitar el botón de inicio de juego si hay jugadores
+            document.getElementById('start-game-button').disabled = data.length === 0;
+
+            if (data.length === 0) {
+                listContainer.innerHTML = '<li class="text-gray-500 italic">Esperando jugadores...</li>';
+                return;
+            }
+
+            data.forEach((player, index) => {
+                const li = document.createElement('li');
+                li.className = `leaderboard-item flex justify-between items-center p-3 rounded-lg font-semibold shadow-sm 
+                                ${index === 0 ? 'bg-yellow-100 text-yellow-800 border-yellow-300 transform scale-105' : 
+                                index === 1 ? 'bg-gray-200 text-gray-700 border-gray-400' : 
+                                index === 2 ? 'bg-yellow-600 text-gray-600 border-gray-300' : 'bg-gray-50 text-gray-700'}`;
+                
+                let rank = index + 1;
+
+                li.innerHTML = `
+                    <span class="text-xl w-8 text-left">${rank}.</span>
+                    <span class="flex-1 text-left truncate">${player.name}</span>
+                    <span class="text-xl">${player.score || 0} pts</span>
+                `;
+                
+                // Renderizar en todas las vistas necesarias
+                listContainer.appendChild(li.cloneNode(true));
+                leaderboardContainer.appendChild(li.cloneNode(true));
+                finalLeaderboardContainer.appendChild(li.cloneNode(true));
+            });
+
+            // Mostrar el ganador final
+            if (document.getElementById('finished-screen').classList.contains('hidden') === false && data.length > 0) {
+                document.getElementById('final-winner').textContent = data[0].name;
+            }
+        }
+
+        /** Finaliza el juego y muestra la pantalla final. */
+        async function endGame() {
+            // Notificar a los jugadores
+            await supabase
+                .from('rooms')
+                .update({ status: 'finished' })
+                .eq('id', currentRoomId);
+            
+            // Renderiza el leaderboard final
+            await renderLeaderboard();
+            showScreen('finished-screen');
+        }
+
+        // 8. INICIO DEL HOST
+        window.onload = function() {
+            initSupabase();
+        };
+
+    </script>
+</body>
+</html>

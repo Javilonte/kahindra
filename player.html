@@ -1,0 +1,444 @@
+<!-- 
+    Kahoot-Lite Player Interface
+    Archivo: player.html
+    Arquitectura: Página estática + Supabase Realtime (BaaS)
+    Estilo: Tailwind CSS
+-->
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kahoot-Lite Jugador (Supabase)</title>
+    <!-- Incluir Tailwind CSS para estilos rápidos y responsivos -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Incluir el SDK de Supabase -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        /* Fondo para la experiencia del jugador */
+        body { font-family: 'Inter', sans-serif; }
+        .kahoot-bg-player { background-color: #f2f2f2; } /* Fondo gris claro */
+        
+        /* Estilos de botones de respuesta */
+        .answer-btn {
+            @apply p-8 text-white font-black text-2xl rounded-xl shadow-lg transition duration-150 transform active:scale-95 flex items-center justify-center h-full;
+            min-height: 150px;
+        }
+
+        /* Colores específicos de Kahoot */
+        .color-red { background-color: #e21b3c; }
+        .color-blue { background-color: #1368ce; }
+        .color-yellow { background-color: #d89e00; }
+        .color-green { background-color: #00772a; }
+        
+        /* Iconos de forma con SVG inline */
+        .triangle-icon { width: 30px; height: 30px; fill: white; }
+        .rhombus-icon { width: 30px; height: 30px; fill: white; }
+        .circle-icon { width: 30px; height: 30px; fill: white; }
+        .square-icon { width: 30px; height: 30px; fill: white; }
+    </style>
+</head>
+<body class="kahoot-bg-player min-h-screen flex flex-col items-center justify-center p-2 sm:p-4">
+
+    <!-- Contenedor Principal de la Aplicación -->
+    <div id="app-container" class="w-full max-w-lg bg-white rounded-xl shadow-2xl p-4 md:p-6 text-center">
+
+        <!-- Header Fijo -->
+        <header class="mb-4">
+            <h1 class="text-3xl font-extrabold text-gray-800">Kahoot-Lite</h1>
+            <p class="text-sm text-gray-500 mt-1">Jugador: <span id="player-name-display" class="font-semibold">Desconectado</span></p>
+        </header>
+
+        <!-- Pantalla 1: Unirse a la Sala -->
+        <section id="screen-join" class="flex flex-col items-center justify-center">
+            <h2 class="text-xl font-semibold text-gray-700 mb-4">Ingresa el PIN y tu Nombre</h2>
+            
+            <input type="text" id="room-pin-input" placeholder="PIN de 6 dígitos" 
+                   class="mb-3 p-3 w-full border-2 border-gray-300 rounded-lg text-center font-mono text-xl focus:ring-blue-500 focus:border-blue-500" maxlength="6">
+            
+            <input type="text" id="player-name-input" placeholder="Tu nombre o nickname" 
+                   class="mb-6 p-3 w-full border-2 border-gray-300 rounded-lg text-center text-lg focus:ring-blue-500 focus:border-blue-500">
+            
+            <button id="join-room-btn" 
+                    class="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-8 rounded-lg shadow-lg transition duration-300">
+                ¡Unirme al Juego!
+            </button>
+            <div id="error-message" class="text-red-500 mt-4 hidden"></div>
+        </section>
+
+        <!-- Pantalla 2: Esperando al Host (Lobby) -->
+        <section id="screen-waiting" class="hidden">
+            <h2 class="text-2xl font-bold text-green-600 mb-4">¡Te has unido!</h2>
+            <p class="text-gray-700 mb-8">Esperando a que el anfitrión inicie la partida...</p>
+            <div class="loader ease-linear rounded-full border-8 border-t-8 border-gray-200 h-20 w-20 mx-auto"></div>
+            <p class="text-gray-500 mt-6">Sala PIN: <span id="lobby-pin-display" class="font-bold">--</span></p>
+            <!-- CSS para el loader -->
+            <style>
+                .loader {
+                    border-top-color: #3498db;
+                    animation: spin 1s linear infinite;
+                }
+                @keyframes spin {
+                    0% { transform: rotate(0deg); }
+                    100% { transform: rotate(360deg); }
+                }
+            </style>
+        </section>
+
+        <!-- Pantalla 3: Responder Pregunta -->
+        <section id="screen-answering" class="hidden">
+            <h2 class="text-xl font-semibold text-gray-700 mb-4">¡Responde en la pantalla grande!</h2>
+            
+            <p id="time-remaining" class="text-2xl font-bold text-gray-800 mb-4">--</p>
+
+            <div id="answer-grid" class="grid grid-cols-2 gap-3 sm:gap-4">
+                <!-- Botones de Respuesta -->
+                <button data-option="París" class="answer-btn color-red">
+                    <svg class="triangle-icon" viewBox="0 0 100 100"><polygon points="50,15 95,85 5,85"></polygon></svg>
+                </button>
+                <button data-option="Marte" class="answer-btn color-blue">
+                    <svg class="rhombus-icon" viewBox="0 0 100 100"><path d="M50 0 L100 50 L50 100 L0 50 Z"></path></svg>
+                </button>
+                <button data-option="JavaScript" class="answer-btn color-yellow">
+                    <svg class="circle-icon" viewBox="0 0 100 100"><circle cx="50" cy="50" r="45"></circle></svg>
+                </button>
+                <button data-option="12" class="answer-btn color-green">
+                    <svg class="square-icon" viewBox="0 0 100 100"><rect x="15" y="15" width="70" height="70"></rect></svg>
+                </button>
+            </div>
+
+            <p id="response-status" class="mt-4 text-lg font-bold text-gray-600">...</p>
+        </section>
+
+        <!-- Pantalla 4: Resultados / Leaderboard -->
+        <section id="screen-results" class="hidden">
+            <h2 class="text-3xl font-bold text-gray-800 mb-4">Tu Puntaje Actual</h2>
+            <p id="player-score-display" class="text-5xl font-extrabold text-blue-600 mb-6">0</p>
+            <p id="results-message" class="text-gray-700">Esperando la siguiente pregunta del anfitrión.</p>
+        </section>
+
+        <!-- Pantalla 5: Juego Finalizado -->
+        <section id="screen-finished" class="hidden">
+            <h2 class="text-4xl font-extrabold text-purple-600 mb-6">¡Juego Terminado!</h2>
+            <p class="text-xl text-gray-700 mb-4">Tu puntaje final es:</p>
+            <p id="final-score-display" class="text-6xl font-black text-yellow-500 mb-8">0</p>
+            <p class="text-gray-500">¡Gracias por jugar!</p>
+        </section>
+        
+    </div>
+
+    <script>
+        // --- 1. CONFIGURACIÓN INICIAL ---
+        // 🚨🚨🚨 MODIFICA ESTOS VALORES CON LOS DE TU PROYECTO SUPABASE 🚨🚨🚨
+        const SUPABASE_URL = "https://x.supabase.co"; 
+        const SUPABASE_ANON_KEY = "x.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdtaGd0dHBvc2Z5dXNnZW5rem95Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA4MzIzODQsImV4cCI6MjA3NjQwODM4NH0.9_cuJv-UW1gDPAuyo9qTCNDZZEo5z_38HViBn5ll8g8"; 
+        // 🚨🚨🚨 MODIFICA ESTOS VALORES CON LOS DE TU PROYECTO SUPABASE 🚨🚨🚨
+   
+        let supabase = null;
+        let currentRoomId = null;
+        let playerId = null;
+        let playerName = null;
+        let currentQuestionIndex = null;
+        let roomChannel = null; 
+
+        // --- REFERENCIAS DOM (Inicialización diferida) ---
+        // Declaramos las variables como 'let' para poder asignarlas dentro de window.onload
+        let $joinScreen, $waitingScreen, $answeringScreen, $resultsScreen, $finishedScreen;
+        let $roomPinInput, $playerNameInput, $playerNameDisplay, $lobbyPinDisplay, $answerGrid;
+        let $responseStatus, $errorMessage, $playerScoreDisplay, $finalScoreDisplay;
+        let $joinRoomBtn; // Referencia al botón de unirse
+        
+        // --- UTILIDADES ---
+
+        /** Muestra una pantalla y oculta las demás. */
+        function showScreen(screenId) {
+            $joinScreen.classList.add('hidden');
+            $waitingScreen.classList.add('hidden');
+            $answeringScreen.classList.add('hidden');
+            $resultsScreen.classList.add('hidden');
+            $finishedScreen.classList.add('hidden');
+            
+            if (screenId === 'join') $joinScreen.classList.remove('hidden');
+            if (screenId === 'waiting') $waitingScreen.classList.remove('hidden');
+            if (screenId === 'answering') $answeringScreen.classList.remove('hidden');
+            if (screenId === 'results') $resultsScreen.classList.remove('hidden');
+            if (screenId === 'finished') $finishedScreen.classList.remove('hidden');
+        }
+
+        /** Muestra un error en la interfaz */
+        function displayError(message) {
+            $errorMessage.textContent = message;
+            $errorMessage.classList.remove('hidden');
+            setTimeout(() => $errorMessage.classList.add('hidden'), 5000);
+        }
+        
+        // --- 2. LÓGICA DE SUPABASE ---
+
+        /** Inicializa el cliente de Supabase. */
+        function initSupabase() {
+            // Se asume que el usuario ha reemplazado sus claves.
+            if (SUPABASE_URL.includes("AQUI") || SUPABASE_ANON_KEY.includes("AQUI")) {
+                displayError("¡Error de Configuración! Por favor, reemplaza las credenciales de Supabase.");
+                return null;
+            }
+            
+            // Verificación crucial: ¿Se cargó el SDK?
+            if (typeof window.supabase === 'undefined' || typeof window.supabase.createClient !== 'function') {
+                 displayError("Error: El SDK de Supabase (window.supabase) no se cargó correctamente desde el CDN.");
+                 return null;
+            }
+
+            try {
+                // Si todo es correcto, inicializamos.
+                supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+                console.log("Supabase inicializado correctamente.");
+                return supabase;
+            } catch (error) {
+                // Esto atrapa errores como formato de URL o clave inválida.
+                displayError("Error grave al inicializar Supabase. Verifica tu URL/clave.");
+                console.error("Error de inicialización de Supabase:", error);
+                return null;
+            }
+        }
+
+        /** Maneja el intento de unirse a la sala. */
+        async function joinRoom() {
+            // Este es el único punto donde se puede mostrar el mensaje persistente si initSupabase falla.
+            if (!supabase) {
+                // El mensaje de error ya debe haber sido mostrado por initSupabase()
+                displayError("Supabase no está inicializado. Recarga la página después de configurar.");
+                return;
+            }
+            
+            const pin = $roomPinInput.value.trim();
+            const name = $playerNameInput.value.trim();
+
+            if (pin.length !== 6 || isNaN(pin)) {
+                displayError("El PIN debe ser un número de 6 dígitos.");
+                return;
+            }
+            if (name.length < 2) {
+                displayError("Ingresa un nombre válido (mínimo 2 caracteres).");
+                return;
+            }
+
+            // 1. Verificar si la sala existe
+            const { data: room, error: roomError } = await supabase
+                .from('rooms')
+                .select('id, status')
+                .eq('id', pin)
+                .single();
+            
+            if (roomError || !room) {
+                displayError("Sala no encontrada. Verifica el PIN.");
+                return;
+            }
+            if (room.status !== 'lobby') {
+                displayError("El juego ya ha comenzado o ha finalizado. No puedes unirte.");
+                return;
+            }
+            
+            // 2. Insertar al nuevo jugador en la tabla 'players'
+            try {
+                const { data: newPlayer, error: playerError } = await supabase
+                    .from('players')
+                    // Insertamos el nombre y el ID de sala. Supabase crea el ID de jugador (UUID).
+                    .insert({ room_id: pin, name: name, score: 0 }) 
+                    .select('id')
+                    .single();
+
+                if (playerError) throw playerError;
+
+                // 3. Establecer el estado global del jugador
+                currentRoomId = pin;
+                playerId = newPlayer.id; // Guardamos el UUID generado por la DB
+                playerName = name;
+                
+                // Actualizar UI
+                $playerNameDisplay.textContent = playerName;
+                $lobbyPinDisplay.textContent = currentRoomId;
+                showScreen('waiting');
+                
+                // 4. Iniciar la escucha en tiempo real del estado de la sala y de su propio puntaje
+                subscribeToRoomStatus();
+                subscribeToPlayerScore();
+
+            } catch (error) {
+                console.error('Error al unirse a la sala:', error);
+                // Si el error es una violación de unicidad (nombre duplicado), mostramos mensaje específico.
+                if (error.code === '23505') { 
+                    displayError('Ese nombre ya está en uso en la sala. Por favor, elige otro.');
+                } else {
+                    displayError('Error al unirse. Revisa la consola para más detalles.');
+                }
+            }
+        }
+        
+        /** Escucha los cambios de estado en la tabla 'rooms' (Realtime). */
+        function subscribeToRoomStatus() {
+            if (roomChannel) {
+                supabase.removeChannel(roomChannel); 
+            }
+
+            roomChannel = supabase
+                .channel(`room_status_${currentRoomId}`)
+                .on('postgres_changes', { 
+                    event: 'UPDATE', 
+                    schema: 'public', 
+                    table: 'rooms',
+                    filter: `id=eq.${currentRoomId}`
+                }, handleRoomUpdate)
+                .subscribe();
+        }
+        
+        /** Escucha los cambios en el puntaje del jugador (Realtime). */
+        function subscribeToPlayerScore() {
+            if (!playerId) return;
+
+            supabase
+                .channel(`player_score_${playerId}`)
+                .on('postgres_changes', {
+                    event: 'UPDATE',
+                    schema: 'public',
+                    table: 'players',
+                    filter: `id=eq.${playerId}`
+                }, (payload) => {
+                    const newScore = payload.new.score || 0;
+                    $playerScoreDisplay.textContent = newScore;
+                    $finalScoreDisplay.textContent = newScore;
+                })
+                .subscribe();
+        }
+
+
+        /** Maneja la actualización del estado de la sala. */
+        function handleRoomUpdate(payload) {
+            const roomData = payload.new;
+
+            switch (roomData.status) {
+                case 'question':
+                    // Hay una nueva pregunta activa
+                    currentQuestionIndex = roomData.current_question_index;
+                    showScreen('answering');
+                    $responseStatus.textContent = '¡Selecciona una opción en la pantalla grande!';
+                    enableAnswerButtons();
+                    break;
+
+                case 'leaderboard':
+                    // La pregunta ha terminado, el host está mostrando el leaderboard
+                    showScreen('results');
+                    document.getElementById('results-message').textContent = 'El anfitrión está mostrando los puntajes. Espera la siguiente pregunta.';
+                    break;
+
+                case 'finished':
+                    // El juego ha terminado
+                    showScreen('finished');
+                    break;
+                
+                case 'lobby':
+                default:
+                    showScreen('waiting');
+                    break;
+            }
+        }
+        
+        /** Maneja el envío de una respuesta por el jugador. */
+        async function submitAnswer(event) {
+            if (!playerId || !currentRoomId || currentQuestionIndex === null) return;
+
+            // La opción seleccionada es el valor del atributo data-option
+            const selectedOption = event.currentTarget.dataset.option;
+            
+            // 1. Deshabilitar los botones para evitar respuestas dobles
+            disableAnswerButtons();
+            
+            // 2. Insertar la respuesta en la tabla 'answers'
+            try {
+                const { error } = await supabase
+                    .from('answers')
+                    .insert({
+                        room_id: currentRoomId,
+                        player_id: playerId,
+                        question_id: currentQuestionIndex, // Usamos el INDEX de la pregunta actual
+                        selected_option: selectedOption,
+                    });
+
+                if (error) {
+                    // Si el error es una violación de clave única (el jugador ya respondió a esta pregunta)
+                    if (error.code === '23505') {
+                        $responseStatus.textContent = 'Ya respondiste a esta pregunta.';
+                    } else {
+                        console.error('Error al enviar respuesta:', error.message);
+                        $responseStatus.textContent = 'Hubo un error al guardar tu respuesta.';
+                    }
+                    // Si hubo un error, volvemos a habilitar los botones si no es por duplicado
+                    if (error.code !== '23505') enableAnswerButtons(); 
+                    return;
+                }
+
+                $responseStatus.textContent = `¡Respuesta enviada! Espera los resultados.`;
+
+            } catch (error) {
+                console.error('Error fatal al enviar respuesta:', error);
+                $responseStatus.textContent = 'Hubo un error de conexión.';
+            }
+        }
+
+        function disableAnswerButtons() {
+            $answerGrid.querySelectorAll('button').forEach(btn => {
+                btn.disabled = true;
+                btn.classList.add('opacity-50', 'cursor-not-allowed');
+                btn.classList.remove('active:scale-95');
+            });
+        }
+        
+        function enableAnswerButtons() {
+            $answerGrid.querySelectorAll('button').forEach(btn => {
+                btn.disabled = false;
+                btn.classList.remove('opacity-50', 'cursor-not-allowed');
+                btn.classList.add('active:scale-95');
+            });
+        }
+
+
+        // --- 3. CONFIGURACIÓN FINAL ---
+
+        /** Inicializa referencias DOM y listeners. */
+        function setupApp() {
+            // Asignar referencias DOM (esto solo se hace después de que el DOM está listo)
+            $joinScreen = document.getElementById('screen-join');
+            $waitingScreen = document.getElementById('screen-waiting');
+            $answeringScreen = document.getElementById('screen-answering');
+            $resultsScreen = document.getElementById('screen-results');
+            $finishedScreen = document.getElementById('screen-finished');
+            
+            $roomPinInput = document.getElementById('room-pin-input');
+            $playerNameInput = document.getElementById('player-name-input');
+            $playerNameDisplay = document.getElementById('player-name-display');
+            $lobbyPinDisplay = document.getElementById('lobby-pin-display');
+            $answerGrid = document.getElementById('answer-grid');
+            $responseStatus = document.getElementById('response-status');
+            $errorMessage = document.getElementById('error-message');
+            $playerScoreDisplay = document.getElementById('player-score-display');
+            $finalScoreDisplay = document.getElementById('final-score-display');
+            $joinRoomBtn = document.getElementById('join-room-btn');
+            
+            // --- EVENT LISTENERS (Ahora seguros) ---
+            $joinRoomBtn.addEventListener('click', joinRoom);
+            
+            // Agregar listeners a los botones de respuesta
+            $answerGrid.querySelectorAll('button').forEach(btn => {
+                btn.addEventListener('click', submitAnswer);
+            });
+
+            // Iniciar Supabase y la UI
+            initSupabase();
+            showScreen('join');
+        }
+
+        // --- 4. INICIALIZACIÓN DE LA APLICACIÓN ---
+        window.onload = setupApp;
+
+    </script>
+</body>
+</html>
